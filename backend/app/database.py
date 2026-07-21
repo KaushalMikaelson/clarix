@@ -14,12 +14,64 @@ from app.config import get_settings
 
 settings = get_settings()
 
-# Ensure we use asyncpg driver even if Railway/PaaS injects standard postgres:// url
-db_url = settings.database_url
-if db_url.startswith("postgres://"):
-    db_url = db_url.replace("postgres://", "postgresql+asyncpg://", 1)
-elif db_url.startswith("postgresql://"):
-    db_url = db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
+
+
+def sanitize_db_url(url: str) -> str:
+    """
+    Ensure the DB URL uses postgresql+asyncpg and cleans libpq-only query params
+    (e.g., sslmode, channel_binding, gssencmode, target_session_attrs) that cause asyncpg to fail.
+    """
+    if url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+    elif url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+    parsed = urlparse(url)
+    if not parsed.query:
+        return url
+
+    query_params = parse_qs(parsed.query)
+    clean_params = {}
+
+    # Handle SSL mapping
+    if "sslmode" in query_params:
+        val = query_params.pop("sslmode")[0]
+        if val in ("require", "prefer", "allow", "verify-ca", "verify-full"):
+            clean_params["ssl"] = ["require"]
+        elif val == "disable":
+            clean_params["ssl"] = ["disable"]
+
+    if "ssl" in query_params:
+        clean_params["ssl"] = query_params.pop("ssl")
+
+    # Keep only valid asyncpg query options
+    allowed_asyncpg_keys = {
+        "ssl",
+        "timeout",
+        "command_timeout",
+        "statement_cache_size",
+        "max_cached_statement_life_time",
+        "max_cacheable_statement_size",
+        "server_settings",
+    }
+
+    for k, v in query_params.items():
+        if k in allowed_asyncpg_keys:
+            clean_params[k] = v
+
+    new_query = urlencode(clean_params, doseq=True)
+    return urlunparse((
+        parsed.scheme,
+        parsed.netloc,
+        parsed.path,
+        parsed.params,
+        new_query,
+        parsed.fragment
+    ))
+
+
+db_url = sanitize_db_url(settings.database_url)
 
 engine = create_async_engine(
     db_url,
