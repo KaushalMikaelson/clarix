@@ -18,6 +18,12 @@ from app.database import get_db
 
 settings = get_settings()
 
+import asyncio
+import warnings
+
+# Suppress passlib/bcrypt version inspection warnings
+warnings.filterwarnings("ignore", category=UserWarning, module="passlib")
+
 # ── Password Hashing ────────────────────────────────────────
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -29,6 +35,16 @@ def hash_password(password: str) -> str:
 
 def verify_password(plain: str, hashed: str) -> bool:
     return pwd_context.verify(plain, hashed)
+
+
+async def async_hash_password(password: str) -> str:
+    """Run CPU-bound password hashing in a worker thread to keep event loop free."""
+    return await asyncio.to_thread(hash_password, password)
+
+
+async def async_verify_password(plain: str, hashed: str) -> bool:
+    """Run CPU-bound password verification in a worker thread."""
+    return await asyncio.to_thread(verify_password, plain, hashed)
 
 
 # ── JWT ─────────────────────────────────────────────────────

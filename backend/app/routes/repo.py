@@ -260,7 +260,7 @@ async def get_file_content(
     return {"content": content, "language": language}
 
 
-@router.get("/")
+@router.get("")
 async def list_repos(
     page: int = Query(1, ge=1, description="Page number"),
     per_page: int = Query(20, ge=1, le=100, description="Items per page"),

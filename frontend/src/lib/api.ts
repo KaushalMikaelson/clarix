@@ -9,13 +9,52 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL
     ? process.env.NEXT_PUBLIC_API_URL
     : "";
 
-import { getToken } from "@/lib/auth";
+import { getToken, removeToken } from "@/lib/auth";
 
 /** Build auth headers if a token is present. */
 function authHeaders(): Record<string, string> {
     const token = getToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
 }
+
+/** Helper to check response status, parse JSON errors cleanly, and handle 401 unauthenticated redirect. */
+async function checkResponse(res: Response): Promise<Response> {
+    if (!res.ok) {
+        let detail: string = res.statusText;
+        try {
+            const text = await res.text();
+            try {
+                const json = JSON.parse(text);
+                if (json.detail) {
+                    if (typeof json.detail === "string") {
+                        detail = json.detail;
+                    } else if (Array.isArray(json.detail)) {
+                        detail = json.detail.map((d: any) => d.msg || d.detail || JSON.stringify(d)).join(", ");
+                    } else if (typeof json.detail === "object") {
+                        detail = json.detail.message || JSON.stringify(json.detail);
+                    }
+                } else {
+                    detail = json.message || text;
+                }
+            } catch {
+                detail = text || res.statusText;
+            }
+        } catch { }
+
+        // Only clear token and redirect on genuine 401 Unauthorized from the backend
+        // (not on network errors, timeouts, or 500s)
+        if (res.status === 401) {
+            removeToken();
+            if (typeof window !== "undefined" && !window.location.pathname.startsWith("/signin") && !window.location.pathname.startsWith("/signup")) {
+                window.location.href = "/signin";
+            }
+        }
+
+        throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    }
+    return res;
+}
+
 export interface RepoResponse {
     id: string;
     name: string;
@@ -101,38 +140,38 @@ export async function uploadRepo(url: string): Promise<RepoResponse> {
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ url }),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
     return res.json();
 }
 
 export async function getRepo(repoId: string): Promise<RepoResponse> {
     const res = await fetch(`${API_BASE}/api/repo/${repoId}`, { headers: authHeaders() });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
     return res.json();
 }
 
 export async function getRepoStatus(repoId: string) {
     const res = await fetch(`${API_BASE}/api/repo/${repoId}/status`, { headers: authHeaders() });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
     return res.json();
 }
 
 export async function listRepos(page = 1, perPage = 20): Promise<PaginatedResponse<RepoResponse>> {
     const res = await fetch(`${API_BASE}/api/repo/?page=${page}&per_page=${perPage}`, { headers: authHeaders() });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
     return res.json();
 }
 
 export async function getRepoFiles(repoId: string, path = ""): Promise<FileNode[]> {
     const params = path ? `?path=${encodeURIComponent(path)}` : "";
     const res = await fetch(`${API_BASE}/api/repo/${repoId}/files${params}`, { headers: authHeaders() });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
     return res.json();
 }
 
 export async function deleteRepo(repoId: string) {
     const res = await fetch(`${API_BASE}/api/repo/${repoId}`, { method: "DELETE", headers: authHeaders() });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
     return res.json();
 }
 
@@ -152,7 +191,7 @@ export async function chat(
             conversation_id: conversationId,
         }),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
     return res.json();
 }
 
@@ -175,7 +214,7 @@ export async function chatStream(
             }),
         });
 
-        if (!res.ok) throw new Error(await res.text());
+        await checkResponse(res);
         if (!res.body) throw new Error("No response body");
 
         const reader = res.body.getReader();
@@ -222,7 +261,7 @@ export async function runAgent(
             conversation_id: conversationId,
         }),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
     return res.json();
 }
 
@@ -245,7 +284,7 @@ export async function runAgentStream(
             }),
         });
 
-        if (!res.ok) throw new Error(await res.text());
+        await checkResponse(res);
         if (!res.body) throw new Error("No response body");
 
         const reader = res.body.getReader();
@@ -280,13 +319,13 @@ export async function runAgentStream(
 
 export async function listConversations(repoId: string, page = 1, perPage = 20): Promise<PaginatedResponse<ConversationResponse>> {
     const res = await fetch(`${API_BASE}/api/chat/conversations/${repoId}?page=${page}&per_page=${perPage}`, { headers: authHeaders() });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
     return res.json();
 }
 
 export async function getChatHistory(conversationId: string, page = 1, perPage = 50): Promise<PaginatedResponse<MessageResponse>> {
     const res = await fetch(`${API_BASE}/api/chat/${conversationId}/history?page=${page}&per_page=${perPage}`, { headers: authHeaders() });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
     return res.json();
 }
 
@@ -295,7 +334,7 @@ export async function deleteConversation(conversationId: string): Promise<void> 
         method: "DELETE",
         headers: authHeaders(),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
 }
 
 export async function renameConversation(conversationId: string, title: string): Promise<void> {
@@ -304,7 +343,7 @@ export async function renameConversation(conversationId: string, title: string):
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ title }),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
 }
 
 // ── File Content API ───────────────────────────────────────
@@ -313,7 +352,7 @@ export async function getFileContent(repoId: string, path: string): Promise<{ co
     const res = await fetch(`${API_BASE}/api/repo/${repoId}/file-content?path=${encodeURIComponent(path)}`, {
         headers: authHeaders(),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
     return res.json();
 }
 
@@ -325,7 +364,7 @@ export async function forgotPassword(email: string): Promise<void> {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
 }
 
 export async function resetPassword(token: string, newPassword: string): Promise<void> {
@@ -334,7 +373,7 @@ export async function resetPassword(token: string, newPassword: string): Promise
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token, new_password: newPassword }),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
 }
 
 export async function updateProfile(name: string, email: string): Promise<void> {
@@ -343,7 +382,7 @@ export async function updateProfile(name: string, email: string): Promise<void> 
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ name, email }),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
 }
 
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
@@ -352,7 +391,7 @@ export async function changePassword(currentPassword: string, newPassword: strin
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
 }
 
 export async function deleteAccount(): Promise<void> {
@@ -360,5 +399,5 @@ export async function deleteAccount(): Promise<void> {
         method: "DELETE",
         headers: authHeaders(),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await checkResponse(res);
 }

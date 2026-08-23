@@ -80,6 +80,19 @@ def _inject_token(url: str) -> str:
     return url
 
 
+def _force_rmtree(path_str: str) -> None:
+    """Remove directory tree, clearing read-only flags on Windows if needed."""
+    def _remove_readonly(func, path, _):
+        try:
+            import stat
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        except Exception:
+            pass
+
+    shutil.rmtree(path_str, onerror=_remove_readonly)
+
+
 def clone_repo(url: str, repo_id: str) -> tuple[str, str]:
     """
     Clone a Git repository to the local repos directory.
@@ -93,7 +106,7 @@ def clone_repo(url: str, repo_id: str) -> tuple[str, str]:
 
     if dest.exists():
         logger.warning("Destination %s already exists — removing", dest_str)
-        shutil.rmtree(dest_str, ignore_errors=True)
+        _force_rmtree(dest_str)
 
     # Inject token for authenticated cloning in production
     auth_url = _inject_token(url)

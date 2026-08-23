@@ -31,7 +31,7 @@ settings = get_settings()
 
 logging.basicConfig(
     level=getattr(logging, settings.log_level.upper(), logging.INFO),
-    format="%(asctime)s │ %(levelname)-8s │ %(name)-30s │ %(message)s",
+    format="%(asctime)s | %(levelname)-8s | %(name)-30s | %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
     stream=sys.stdout,
 )
@@ -51,6 +51,24 @@ async def lifespan(app: FastAPI):
     # Initialize database tables
     await init_db()
     logger.info("✅ Database initialized")
+
+    # Mark any orphaned ingestion tasks from prior server restarts as failed
+    try:
+        from app.database import async_session_factory
+        from app.models import Repository
+        from sqlalchemy import select
+        async with async_session_factory() as db:
+            stalled_res = await db.execute(select(Repository).where(Repository.status == "ingesting"))
+            stalled_repos = stalled_res.scalars().all()
+            if stalled_repos:
+                for repo in stalled_repos:
+                    repo.status = "failed"
+                    repo.error_message = "Ingestion was interrupted due to server restart. Please click Retry to re-ingest."
+                    repo.ingestion_progress = 0
+                await db.commit()
+                logger.info("Cleared %d interrupted ingestion task(s)", len(stalled_repos))
+    except Exception as e:
+        logger.warning("Failed to clean up stalled ingestion tasks: %s", e)
 
     # Redis configured lazily — connects on first use
     logger.info("✅ Redis configured at %s", settings.redis_url)
@@ -83,6 +101,9 @@ app = FastAPI(
     lifespan=lifespan,
     docs_url="/docs",
     redoc_url="/redoc",
+    # Disable trailing-slash redirects (307) — the Next.js proxy strips
+    # trailing slashes, and the 307 redirect drops the Authorization header.
+    redirect_slashes=False,
 )
 
 # Attach rate limiter to app

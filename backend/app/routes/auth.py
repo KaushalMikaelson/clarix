@@ -31,6 +31,8 @@ from app.security import (
     get_current_user,
     hash_password,
     verify_password,
+    async_hash_password,
+    async_verify_password,
 )
 from app.rate_limit import limiter
 
@@ -42,7 +44,7 @@ settings = get_settings()
 # ── Register ────────────────────────────────────────────────
 
 @router.post("/register", response_model=TokenResponse)
-@limiter.limit("3/minute")
+@limiter.limit("20/minute")
 async def register(request: Request, req: RegisterRequest, db: AsyncSession = Depends(get_db)):
     """Create a new account with email + password."""
     # Check if email already exists
@@ -50,13 +52,15 @@ async def register(request: Request, req: RegisterRequest, db: AsyncSession = De
     if result.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
 
+    hashed_pw = await async_hash_password(req.password)
     user = User(
         email=req.email,
         name=req.name,
-        hashed_password=hash_password(req.password),
+        hashed_password=hashed_pw,
     )
     db.add(user)
     await db.flush()
+    await db.commit()
     await db.refresh(user)
 
     token = create_access_token(user.id, user.email)
@@ -67,7 +71,7 @@ async def register(request: Request, req: RegisterRequest, db: AsyncSession = De
 # ── Login ───────────────────────────────────────────────────
 
 @router.post("/login", response_model=TokenResponse)
-@limiter.limit("5/minute")
+@limiter.limit("30/minute")
 async def login(request: Request, req: LoginRequest, db: AsyncSession = Depends(get_db)):
     """Authenticate with email + password."""
     result = await db.execute(select(User).where(User.email == req.email))
@@ -76,7 +80,7 @@ async def login(request: Request, req: LoginRequest, db: AsyncSession = Depends(
     if not user or not user.hashed_password:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
 
-    if not verify_password(req.password, user.hashed_password):
+    if not await async_verify_password(req.password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
 
     token = create_access_token(user.id, user.email)
@@ -133,7 +137,7 @@ async def reset_password(req: ResetPasswordRequest, db: AsyncSession = Depends(g
     if user.reset_token_expires and user.reset_token_expires < datetime.now(timezone.utc):
         raise HTTPException(status_code=400, detail="Reset token has expired")
     
-    user.hashed_password = hash_password(req.new_password)
+    user.hashed_password = await async_hash_password(req.new_password)
     user.password_reset_token = None
     user.reset_token_expires = None
     await db.flush()
@@ -180,10 +184,10 @@ async def change_password(
     if not user.hashed_password:
         raise HTTPException(status_code=400, detail="Cannot change password for OAuth-only accounts")
     
-    if not verify_password(req.current_password, user.hashed_password):
+    if not await async_verify_password(req.current_password, user.hashed_password):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
     
-    user.hashed_password = hash_password(req.new_password)
+    user.hashed_password = await async_hash_password(req.new_password)
     await db.flush()
     await db.commit()
     
@@ -375,6 +379,7 @@ async def _find_or_create_oauth_user(
         if avatar_url:
             user.avatar_url = avatar_url
         await db.flush()
+        await db.commit()
         return user
 
     # Create new user
@@ -387,6 +392,7 @@ async def _find_or_create_oauth_user(
     )
     db.add(user)
     await db.flush()
+    await db.commit()
     await db.refresh(user)
     logger.info("OAuth user created: %s (%s)", email, provider)
     return user

@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { useRouter } from "next/navigation";
 import {
     AuthUser,
+    AuthError,
     getToken,
     setToken,
     removeToken,
@@ -55,10 +56,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 const freshUser = await fetchCurrentUser(token);
                 setUser(freshUser);
                 setCachedUser(freshUser);
-            } catch {
-                // Token invalid — clear
-                removeToken();
-                setUser(null);
+            } catch (err: any) {
+                if (err instanceof AuthError && (err.status === 401 || err.status === 403)) {
+                    // Token is explicitly invalid/expired — clear
+                    removeToken();
+                    setUser(null);
+                } else if (cached) {
+                    // Network error / transient failure — keep cached user so user is NOT logged out
+                    setUser(cached);
+                }
             } finally {
                 setLoading(false);
             }

@@ -31,15 +31,25 @@ function SignInContent() {
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
 
-    // Update mode when URL changes
+    // Update mode & error when URL changes
     useEffect(() => {
         const newMode: AuthMode = 
             modeParam === "reset" && tokenParam ? "reset" :
             modeParam === "forgot" ? "forgot" : "signin";
         setMode(newMode);
-        setError("");
         setSuccess("");
-    }, [modeParam, tokenParam]);
+
+        const errParam = searchParams.get("error");
+        if (errParam === "oauth_failed") {
+            setError("OAuth sign-in failed or was cancelled. Please try again or sign in with email.");
+        } else if (errParam === "no_token") {
+            setError("Authentication token was missing. Please sign in again.");
+        } else if (errParam) {
+            setError(errParam);
+        } else {
+            setError("");
+        }
+    }, [modeParam, tokenParam, searchParams]);
 
     const handleSignIn = async (e: React.FormEvent) => {
         e.preventDefault();

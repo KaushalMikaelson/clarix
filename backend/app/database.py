@@ -80,6 +80,10 @@ engine = create_async_engine(
     max_overflow=10,
     pool_pre_ping=True,
     pool_recycle=300,
+    connect_args={
+        "command_timeout": 30,   # 30s query timeout
+        "timeout": 10,           # 10s connection timeout
+    },
 )
 
 async_session_factory = async_sessionmaker(
@@ -94,11 +98,16 @@ class Base(DeclarativeBase):
 
 
 async def get_db() -> AsyncSession:
-    """FastAPI dependency — yields an async DB session."""
+    """FastAPI dependency — yields an async DB session.
+
+    Route handlers are expected to call ``await db.commit()`` explicitly
+    when they mutate data.  This dependency only auto-rolls-back on
+    unhandled exceptions; it no longer auto-commits to prevent
+    double-commit conflicts with route-level commits.
+    """
     async with async_session_factory() as session:
         try:
             yield session
-            await session.commit()
         except Exception:
             await session.rollback()
             raise

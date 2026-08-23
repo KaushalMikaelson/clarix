@@ -2,9 +2,48 @@
  * Auth utilities: token management, auth API calls, OAuth helpers.
  */
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL
+    ? process.env.NEXT_PUBLIC_API_URL
+    : "";
 const TOKEN_KEY = "copilot_token";
 const USER_KEY = "copilot_user";
+
+// ── Custom Auth Error ───────────────────────────────────────
+
+export class AuthError extends Error {
+    status: number;
+    constructor(message: string, status: number) {
+        super(message);
+        this.name = "AuthError";
+        this.status = status;
+    }
+}
+
+// ── Helper to parse API errors ──────────────────────────────
+
+async function parseResponseError(res: Response, fallbackMessage: string): Promise<string> {
+    try {
+        const text = await res.text();
+        if (!text) return res.statusText || fallbackMessage;
+        try {
+            const json = JSON.parse(text);
+            if (json.detail) {
+                if (typeof json.detail === "string") return json.detail;
+                if (Array.isArray(json.detail)) {
+                    return json.detail.map((d: any) => d.msg || d.detail || JSON.stringify(d)).join(", ");
+                }
+                if (typeof json.detail === "object") return json.detail.message || JSON.stringify(json.detail);
+            }
+            if (json.message && typeof json.message === "string") return json.message;
+            if (json.error && typeof json.error === "string") return json.error;
+            return text;
+        } catch {
+            return text;
+        }
+    } catch {
+        return res.statusText || fallbackMessage;
+    }
+}
 
 // ── Types ──────────────────────────────────────────────────
 
@@ -67,8 +106,8 @@ export async function loginApi(email: string, password: string): Promise<TokenRe
         body: JSON.stringify({ email, password }),
     });
     if (!res.ok) {
-        const data = await res.json().catch(() => ({ detail: "Login failed" }));
-        throw new Error(data.detail || "Login failed");
+        const errorMsg = await parseResponseError(res, "Login failed");
+        throw new AuthError(errorMsg, res.status);
     }
     return res.json();
 }
@@ -84,8 +123,8 @@ export async function registerApi(
         body: JSON.stringify({ email, name, password }),
     });
     if (!res.ok) {
-        const data = await res.json().catch(() => ({ detail: "Registration failed" }));
-        throw new Error(data.detail || "Registration failed");
+        const errorMsg = await parseResponseError(res, "Registration failed");
+        throw new AuthError(errorMsg, res.status);
     }
     return res.json();
 }
@@ -95,7 +134,8 @@ export async function fetchCurrentUser(token: string): Promise<AuthUser> {
         headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {
-        throw new Error("Not authenticated");
+        const errorMsg = await parseResponseError(res, "Not authenticated");
+        throw new AuthError(errorMsg, res.status);
     }
     return res.json();
 }
